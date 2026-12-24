@@ -1,8 +1,8 @@
 {
   "name": "dsh-auto-expand-thinking",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
-  "description": "Automatically opens Think blocks plus Source code, Run command, and program-call rows in Chat, one at a time.",
+  "description": "Automatically opens every collapsed label in the DeepSeek Harness Chat transcript, one at a time.",
   "license": "MIT",
   "type": "module",
   "exports": {

@@ -1,14 +1,13 @@
 /**
  * Client half of dsh-auto-expand-thinking.
  *
- * Chat renders each Think block (`data-variant="think"`), program source row
- * (`data-variant="code"`, labelled "Source code" / "源代码") and run-command row
- * (`data-variant="bash"`, labelled "Run command" / "运行命令") as a disclosure row
- * that starts collapsed. This plugin watches the page and activates the
- * disclosure row of every loaded collapsed row of those kinds, including rows
- * from history and new rows while a reply is streaming. A row the reader
- * collapses is left collapsed for the rest of the page visit: the plugin only
- * opens rows it has not been told to leave alone.
+ * The Chat transcript renders every expandable label as a DisclosureRow
+ * (`[data-disclosure-row]`): Think, Source code, Run command, read/search/edit,
+ * questions, plans, context, system prompt, and other tool or chat rows. This
+ * plugin watches the Chat flow and opens every loaded collapsed disclosure row,
+ * including rows from history and new rows while a reply is streaming. A row the
+ * reader collapses is left collapsed for the rest of the page visit: the plugin
+ * only opens rows it has not been told to leave alone.
  *
  * Rows open one at a time on a short timer so the page can paint between
  * openings.
@@ -18,7 +17,7 @@ window.__ModuleLoader__.load({
   factory() {
     'use strict'
 
-    const AUTO_OPEN_ROW_SELECTOR = '[data-variant="think"], [data-variant="code"], [data-variant="bash"], [data-program-call]'
+    const CHAT_FLOW_SELECTOR = '[data-slot="conversation.chat.flow"]'
     const DISCLOSURE_ROW_SELECTOR = '[data-disclosure-row]'
     const RETRY_DELAY_MS = 250
     const EXPAND_INTERVAL_MS = 50
@@ -30,6 +29,7 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       const suppressed = new WeakSet()
+      const userAction = new WeakMap()
       const pending = new WeakSet()
       const attempts = new WeakMap()
       const queued = new WeakSet()
@@ -39,16 +39,26 @@ window.__ModuleLoader__.load({
       let autoClicking = false
       let pumpTimer = null
 
-      function isOpen(row) {
-        if (row.hasAttribute('data-expanded')) return true
-        const control = row.querySelector(DISCLOSURE_ROW_SELECTOR)
-        return control !== null && control.getAttribute('aria-expanded') === 'true'
+      // A disclosure row either owns aria-expanded (clicking the whole row toggles
+      // it) or uses a leading toggle button that carries aria-expanded.
+      function disclosureTarget(control) {
+        if (control.hasAttribute('aria-expanded')) return control
+        for (const child of control.children) {
+          if (child.tagName === 'BUTTON' && child.hasAttribute('aria-expanded')) return child
+        }
+        return null
       }
 
-      function canOpen(row) {
-        return row.isConnected
-          && !isOpen(row)
-          && !suppressed.has(row)
+      function stateOf(control) {
+        const target = disclosureTarget(control)
+        return target === null ? null : target.getAttribute('aria-expanded')
+      }
+
+      function canOpen(control) {
+        return control.isConnected
+          && stateOf(control) === 'false'
+          && !suppressed.has(control)
+          && !userAction.has(control)
       }
 
       function schedule() {
@@ -60,30 +70,28 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function enqueue(row, front) {
-        if (disposed || queued.has(row) || pending.has(row)) return
-        if (!canOpen(row)) return
-        if ((attempts.get(row) || 0) >= MAX_ATTEMPTS) return
-        const control = row.querySelector(DISCLOSURE_ROW_SELECTOR)
-        if (control === null || control.getAttribute('aria-expanded') !== 'false') return
-        queued.add(row)
-        if (front === true) queue.unshift(row)
-        else queue.push(row)
+      function enqueue(control, front) {
+        if (disposed || queued.has(control) || pending.has(control)) return
+        if (!canOpen(control)) return
+        if ((attempts.get(control) || 0) >= MAX_ATTEMPTS) return
+        queued.add(control)
+        if (front === true) queue.unshift(control)
+        else queue.push(control)
         pump()
       }
 
       function pump() {
         if (disposed || pumpTimer !== null) return
-        let row = null
+        let control = null
         while (queue.length > 0) {
           const candidate = queue.shift()
           queued.delete(candidate)
           if (!canOpen(candidate)) continue
-          row = candidate
+          control = candidate
           break
         }
-        if (row === null) return
-        attempt(row)
+        if (control === null) return
+        attempt(control)
         if (queue.length > 0) {
           pumpTimer = window.setTimeout(() => {
             pumpTimer = null
@@ -92,17 +100,17 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function attempt(row) {
-        if (disposed || pending.has(row) || suppressed.has(row) || !canOpen(row)) return
-        const control = row.querySelector(DISCLOSURE_ROW_SELECTOR)
-        if (control === null || control.getAttribute('aria-expanded') !== 'false') return
-        const tried = attempts.get(row) || 0
+      function attempt(control) {
+        if (disposed || pending.has(control) || suppressed.has(control) || !canOpen(control)) return
+        const target = disclosureTarget(control)
+        if (target === null || target.getAttribute('aria-expanded') !== 'false') return
+        const tried = attempts.get(control) || 0
         if (tried >= MAX_ATTEMPTS) return
-        attempts.set(row, tried + 1)
-        pending.add(row)
+        attempts.set(control, tried + 1)
+        pending.add(control)
         autoClicking = true
         try {
-          control.click()
+          target.click()
         } catch (error) {
           // A failed click is retried below until the attempt cap.
         } finally {
@@ -110,23 +118,25 @@ window.__ModuleLoader__.load({
         }
         window.setTimeout(() => {
           if (disposed) return
-          pending.delete(row)
-          if (!row.isConnected || suppressed.has(row)) return
-          if (!isOpen(row)) enqueue(row)
+          pending.delete(control)
+          if (!control.isConnected || suppressed.has(control) || userAction.has(control)) return
+          if (stateOf(control) !== 'true') enqueue(control)
         }, RETRY_DELAY_MS)
       }
 
       function scan() {
         if (disposed) return
-        const rows = document.querySelectorAll(AUTO_OPEN_ROW_SELECTOR)
-        for (const row of rows) {
-          if (isOpen(row)) {
-            pending.delete(row)
-            attempts.delete(row)
+        const controls = document.querySelectorAll(CHAT_FLOW_SELECTOR + ' ' + DISCLOSURE_ROW_SELECTOR)
+        for (const control of controls) {
+          const state = stateOf(control)
+          if (state === 'true') {
+            pending.delete(control)
+            attempts.delete(control)
             continue
           }
-          if (suppressed.has(row)) continue
-          enqueue(row, row.getAttribute('data-state') === 'running')
+          if (state !== 'false') continue
+          if (suppressed.has(control) || userAction.has(control)) continue
+          enqueue(control, control.closest('[data-state="running"]') !== null)
         }
       }
 
@@ -135,13 +145,21 @@ window.__ModuleLoader__.load({
         const target = event.target
         if (!isElement(target) || typeof target.closest !== 'function') return
         const control = target.closest(DISCLOSURE_ROW_SELECTOR)
-        if (control === null) return
-        const row = control.closest(AUTO_OPEN_ROW_SELECTOR)
-        if (row === null) return
-        // The click or key press toggles the row after this capture listener runs.
-        // Remember a reader's close so the scan does not reopen that row.
-        if (control.getAttribute('aria-expanded') === 'true') suppressed.add(row)
-        else suppressed.delete(row)
+        if (control === null || control.closest(CHAT_FLOW_SELECTOR) === null) return
+        const state = stateOf(control)
+        if (state !== 'true' && state !== 'false') return
+        // Wait for the app's handler, then remember only an actual state change:
+        // clicking a link or action inside an open row must not count as collapsing it.
+        userAction.set(control, state)
+        window.setTimeout(() => {
+          if (disposed || userAction.get(control) === undefined) return
+          userAction.delete(control)
+          const now = stateOf(control)
+          if (now === state) { schedule(); return }
+          if (now === 'false') suppressed.add(control)
+          else if (now === 'true') suppressed.delete(control)
+          schedule()
+        }, 0)
       }
 
       function onUserKeydown(event) {
@@ -155,7 +173,7 @@ window.__ModuleLoader__.load({
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['data-expanded', 'data-state', 'aria-expanded'],
+          attributeFilter: ['aria-expanded', 'data-state'],
         })
         document.addEventListener('click', onUserToggle, true)
         document.addEventListener('keydown', onUserKeydown, true)
@@ -170,7 +188,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      ctx.effect(start, 'auto-expand-thinking: open Think, source and command disclosures')
+      ctx.effect(start, 'auto-expand-thinking: open Chat disclosure labels')
     }
 
     return { inject: [], apply }

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Auto-expand thinking, source code, and commands",
-    "description": "Automatically opens each Think block plus every Source code row, Run command row, and collapsible program-call row in Chat, one at a time, so full reasoning, program source and commands stay visible while they stream. Loaded history opens too. A row you collapse yourself stays collapsed on this page until reload or remount; turning the plugin off stops further automatic opening."
+    "title": "Auto-expand all Chat labels",
+    "description": "Automatically opens every collapsed label in the Chat transcript — Think blocks, source code, run commands, read/search/edit results, questions, plans, context, system prompt and other expandable rows — one at a time. Loaded history opens too. A row you collapse yourself stays collapsed on this page until reload or remount; turning the plugin off stops further automatic opening."
   }
 }
