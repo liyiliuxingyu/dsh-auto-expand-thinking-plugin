@@ -1,0 +1,4 @@
+# Auto-expand each Think block in Chat.
+- insert:
+    - id: auto-expand-thinking
+      name: 'dsh-auto-expand-thinking'
